@@ -1,0 +1,29 @@
+
+# .NET build files
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+
+# Visual Studio test results
+**/TestResults/
+
+# Node.js dependencies
+**/node_modules/
+
+# React build output
+**/dist/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# Operating system files
+.DS_Store
+Thumbs.db

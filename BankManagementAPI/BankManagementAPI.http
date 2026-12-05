@@ -1,0 +1,465 @@
+
+@BankManagementAPI_HostAddress = https://localhost:7214
+
+### Paste a fresh JWT token after logging in
+@Token = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJodHRwOi8vc2NoZW1hcy54bWxzb2FwLm9yZy93cy8yMDA1LzA1L2lkZW50aXR5L2NsYWltcy9uYW1laWRlbnRpZmllciI6IjJmMWYyNTU5LTA2Y2MtNDY2MC05ZGZjLWY2YjQwNzZhYWM4YiIsImh0dHA6Ly9zY2hlbWFzLnhtbHNvYXAub3JnL3dzLzIwMDUvMDUvaWRlbnRpdHkvY2xhaW1zL25hbWUiOiJBbGkgS2hhbiIsImh0dHA6Ly9zY2hlbWFzLnhtbHNvYXAub3JnL3dzLzIwMDUvMDUvaWRlbnRpdHkvY2xhaW1zL2VtYWlsYWRkcmVzcyI6ImFsaS5sb2dpbkBleGFtcGxlLmNvbSIsIkN1c3RvbWVySWQiOiIyIiwiaHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS93cy8yMDA4LzA2L2lkZW50aXR5L2NsYWltcy9yb2xlIjoiQ3VzdG9tZXIiLCJleHAiOjE3OTQ2NjQ5MTMsImlzcyI6IkJhbmtNYW5hZ2VtZW50QVBJIiwiYXVkIjoiQmFua01hbmFnZW1lbnRBUElVc2VycyJ9.hat1WyUDBjPCwBF911zugtb4Ma9iP-MobgiAHPfs6zg
+@AdminToken = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJodHRwOi8vc2NoZW1hcy54bWxzb2FwLm9yZy93cy8yMDA1LzA1L2lkZW50aXR5L2NsYWltcy9uYW1laWRlbnRpZmllciI6ImUwZTkwYzZiLTdhZWYtNDRiMi05NjJkLTViNDM4OGRjNmUyNyIsImh0dHA6Ly9zY2hlbWFzLnhtbHNvYXAub3JnL3dzLzIwMDUvMDUvaWRlbnRpdHkvY2xhaW1zL25hbWUiOiJCYW5rIEFkbWluaXN0cmF0b3IiLCJodHRwOi8vc2NoZW1hcy54bWxzb2FwLm9yZy93cy8yMDA1LzA1L2lkZW50aXR5L2NsYWltcy9lbWFpbGFkZHJlc3MiOiJhZG1pbkBiYW5rbWFuYWdlbWVudC5sb2NhbCIsImh0dHA6Ly9zY2hlbWFzLm1pY3Jvc29mdC5jb20vd3MvMjAwOC8wNi9pZGVudGl0eS9jbGFpbXMvcm9sZSI6WyJDdXN0b21lciIsIkFkbWluIl0sImV4cCI6MTc5NDY2NjIyNCwiaXNzIjoiQmFua01hbmFnZW1lbnRBUEkiLCJhdWQiOiJCYW5rTWFuYWdlbWVudEFQSVVzZXJzIn0.jmIjzGH_j9qgXV4NiQoM4tVV0466mwFv8yuNbIsqBaw  
+
+
+### =====================================
+### 1. CUSTOMER MODULE
+### =====================================
+
+### Create a customer
+### DO NOT RUN AGAIN unless you intentionally want another customer.
+# POST {{BankManagementAPI_HostAddress}}/api/customers
+# Content-Type: application/json
+#
+# {
+#   "firstName": "Ali",
+#   "lastName": "Khan",
+#   "email": "ali@example.com",
+#   "phone": "03001234567"
+# }
+
+
+### Get all customers
+### Requires authentication
+### Admin: Get all customers
+GET {{BankManagementAPI_HostAddress}}/api/customers
+Authorization: Bearer {{AdminToken}}
+
+### Customer: Get all customers
+GET {{BankManagementAPI_HostAddress}}/api/customers
+Authorization: Bearer {{Token}}
+
+
+### Get customer by ID
+GET {{BankManagementAPI_HostAddress}}/api/customers/2
+
+
+### Update customer
+PUT {{BankManagementAPI_HostAddress}}/api/customers/2
+Content-Type: application/json
+
+{
+  "firstName": "Ali",
+  "lastName": "Khan",
+  "email": "ali@example.com",
+  "phone": "03111234567"
+}
+
+
+### Delete customer
+### DO NOT RUN: may delete associated bank accounts.
+# DELETE {{BankManagementAPI_HostAddress}}/api/customers/2
+
+
+
+### =====================================
+### 2. BANK ACCOUNT MODULE
+### =====================================
+
+### Create another Savings account for customer 2
+### Run only if you intentionally want another account.
+POST {{BankManagementAPI_HostAddress}}/api/BankAccounts
+Authorization: Bearer {{Token}}
+Content-Type: application/json
+
+{
+  "customerId": 2,
+  "accountType": "Savings"
+}
+
+
+### Get all bank accounts belonging to logged-in customer
+GET {{BankManagementAPI_HostAddress}}/api/BankAccounts
+Authorization: Bearer {{Token}}
+
+
+### Get bank account by ID
+GET {{BankManagementAPI_HostAddress}}/api/BankAccounts/1
+Authorization: Bearer {{Token}}
+
+
+### Get bank account 2
+GET {{BankManagementAPI_HostAddress}}/api/BankAccounts/2
+Authorization: Bearer {{Token}}
+
+
+### Update bank account
+PUT {{BankManagementAPI_HostAddress}}/api/BankAccounts/1
+Authorization: Bearer {{Token}}
+Content-Type: application/json
+
+{
+  "accountType": "Current"
+}
+
+
+### Close bank account
+### Run only if you intentionally want to deactivate account 1.
+DELETE {{BankManagementAPI_HostAddress}}/api/BankAccounts/1
+Authorization: Bearer {{Token}}
+
+
+
+### =====================================
+### 3. DEPOSIT AND WITHDRAWAL
+### =====================================
+
+### Deposit Rs. 10,000 into account 1
+### Changes account balance. Run only intentionally.
+POST {{BankManagementAPI_HostAddress}}/api/BankTransactions/deposit/1
+Authorization: Bearer {{Token}}
+Content-Type: application/json
+
+{
+  "amount": 10000
+}
+
+
+### Withdraw Rs. 3,000 from account 1
+### Changes account balance. Run only intentionally.
+POST {{BankManagementAPI_HostAddress}}/api/BankTransactions/withdraw/1
+Authorization: Bearer {{Token}}
+Content-Type: application/json
+
+{
+  "amount": 3000
+}
+
+
+### Get transaction history for account 1
+GET {{BankManagementAPI_HostAddress}}/api/BankTransactions/account/1
+Authorization: Bearer {{Token}}
+
+
+
+### =====================================
+### 4. MONEY TRANSFER MODULE
+### =====================================
+
+### Deposit Rs. 2,000 into receiver account 2
+### Changes account balance. Run only intentionally.
+POST {{BankManagementAPI_HostAddress}}/api/BankTransactions/deposit/2
+Authorization: Bearer {{Token}}
+Content-Type: application/json
+
+{
+  "amount": 2000
+}
+
+
+### Transfer Rs. 500 from account 1 to account 2
+### Changes both account balances. Run only intentionally.
+POST {{BankManagementAPI_HostAddress}}/api/BankTransactions/transfer/1
+Authorization: Bearer {{Token}}
+Content-Type: application/json
+
+{
+  "receiverAccountId": 2,
+  "amount": 500
+}
+
+
+### Get sender transaction history
+GET {{BankManagementAPI_HostAddress}}/api/BankTransactions/account/1
+Authorization: Bearer {{Token}}
+
+
+### Get receiver transaction history
+GET {{BankManagementAPI_HostAddress}}/api/BankTransactions/account/2
+Authorization: Bearer {{Token}}
+
+
+### Check final account balances
+GET {{BankManagementAPI_HostAddress}}/api/BankAccounts
+Authorization: Bearer {{Token}}
+
+
+
+### =====================================
+### 5. ADDITIONAL ACCOUNT AND TRANSACTION TESTS
+### =====================================
+
+### Create another Savings account for customer 2
+### Run only if you intentionally want another account.
+POST {{BankManagementAPI_HostAddress}}/api/BankAccounts
+Authorization: Bearer {{Token}}
+Content-Type: application/json
+
+{
+  "customerId": 2,
+  "accountType": "Savings"
+}
+
+
+### Deposit Rs. 2,000 into account 2
+### Changes account balance. Run only intentionally.
+POST {{BankManagementAPI_HostAddress}}/api/BankTransactions/deposit/2
+Authorization: Bearer {{Token}}
+Content-Type: application/json
+
+{
+  "amount": 2000
+}
+
+
+### Transfer Rs. 500 from account 1 to account 2
+### Changes both account balances. Run only intentionally.
+POST {{BankManagementAPI_HostAddress}}/api/BankTransactions/transfer/1
+Authorization: Bearer {{Token}}
+Content-Type: application/json
+
+{
+  "receiverAccountId": 2,
+  "amount": 500
+}
+
+
+### Account 1 transaction history
+GET {{BankManagementAPI_HostAddress}}/api/BankTransactions/account/1
+Authorization: Bearer {{Token}}
+
+
+### Account 2 transaction history
+GET {{BankManagementAPI_HostAddress}}/api/BankTransactions/account/2
+Authorization: Bearer {{Token}}
+
+
+
+### =====================================
+### 6. BENEFICIARY MANAGEMENT
+### =====================================
+
+### IMPORTANT:
+### Customer 2 cannot add their own account as a beneficiary.
+### Account 1002 belongs to Ahmed (Customer 3).
+
+### Create beneficiary for customer 2
+### Run only if you intentionally want to create another beneficiary.
+POST {{BankManagementAPI_HostAddress}}/api/Beneficiaries/2
+Authorization: Bearer {{Token}}
+Content-Type: application/json
+
+{
+  "beneficiaryAccountId": 1002,
+  "nickname": "Ahmed Savings"
+}
+
+
+### Get all beneficiaries for customer 2
+GET {{BankManagementAPI_HostAddress}}/api/Beneficiaries/2
+Authorization: Bearer {{Token}}
+
+
+### Get beneficiary by ID
+GET {{BankManagementAPI_HostAddress}}/api/Beneficiaries/2/1
+Authorization: Bearer {{Token}}
+
+
+### Update beneficiary nickname
+PUT {{BankManagementAPI_HostAddress}}/api/Beneficiaries/2/1
+Authorization: Bearer {{Token}}
+Content-Type: application/json
+
+{
+  "nickname": "My Recipient Account"
+}
+
+
+### Deactivate beneficiary
+### Run only if you intentionally want to deactivate it.
+DELETE {{BankManagementAPI_HostAddress}}/api/Beneficiaries/2/1
+Authorization: Bearer {{Token}}
+
+
+
+### =====================================
+### 7. AUTHENTICATION MODULE
+### =====================================
+
+### REGISTER CUSTOMER 2
+### Already registered. Do not run again with the same email.
+# POST {{BankManagementAPI_HostAddress}}/api/auth/register
+# Content-Type: application/json
+#
+# {
+#   "fullName": "Ali Khan",
+#   "email": "ali.login@example.com",
+#   "password": "Bank@12345",
+#   "confirmPassword": "Bank@12345",
+#   "customerId": 2
+# }
+
+
+### LOGIN CUSTOMER 2
+### Run this to obtain a fresh JWT token.
+POST {{BankManagementAPI_HostAddress}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "ali.login@example.com",
+  "password": "Bank@12345"
+}
+
+
+### Get my own customer profile
+GET {{BankManagementAPI_HostAddress}}/api/customers/me
+Authorization: Bearer {{Token}}
+
+
+
+### =====================================
+### 8. BANK ACCOUNT OWNERSHIP SECURITY TESTS
+### =====================================
+
+### Ali can access his own accounts
+GET {{BankManagementAPI_HostAddress}}/api/BankAccounts
+Authorization: Bearer {{Token}}
+
+
+### Ali can access account ID 1
+GET {{BankManagementAPI_HostAddress}}/api/BankAccounts/1
+Authorization: Bearer {{Token}}
+
+
+### Ali cannot access Ahmed's account ID 1002
+### Expected: 404 Not Found
+GET {{BankManagementAPI_HostAddress}}/api/BankAccounts/1002
+Authorization: Bearer {{Token}}
+
+
+
+### =====================================
+### 9. BANK TRANSACTION OWNERSHIP SECURITY TESTS
+### =====================================
+
+### Ali can view his own transaction history
+GET {{BankManagementAPI_HostAddress}}/api/BankTransactions/account/1
+Authorization: Bearer {{Token}}
+
+
+### Ali cannot view Ahmed's transaction history
+### Expected: 404 Not Found
+GET {{BankManagementAPI_HostAddress}}/api/BankTransactions/account/1002
+Authorization: Bearer {{Token}}
+
+
+### Ali cannot withdraw from Ahmed's account
+### Expected: 404 Not Found
+POST {{BankManagementAPI_HostAddress}}/api/BankTransactions/withdraw/1002
+Authorization: Bearer {{Token}}
+Content-Type: application/json
+
+{
+  "amount": 100
+}
+
+
+### Ali cannot transfer from Ahmed's account
+### Expected: 404 Not Found
+POST {{BankManagementAPI_HostAddress}}/api/BankTransactions/transfer/1002
+Authorization: Bearer {{Token}}
+Content-Type: application/json
+
+{
+  "receiverAccountId": 1,
+  "amount": 100
+}
+
+
+### Ali can transfer from his own account to Ahmed's account
+### This changes account balances. Run only intentionally.
+POST {{BankManagementAPI_HostAddress}}/api/BankTransactions/transfer/1
+Authorization: Bearer {{Token}}
+Content-Type: application/json
+
+{
+  "receiverAccountId": 1002,
+  "amount": 100
+}
+
+
+
+### =====================================
+### 10. BENEFICIARY OWNERSHIP SECURITY TESTS
+### =====================================
+
+### Ali can view his own beneficiaries
+GET {{BankManagementAPI_HostAddress}}/api/Beneficiaries/2
+Authorization: Bearer {{Token}}
+
+
+### Ali can view his own beneficiary ID 1
+GET {{BankManagementAPI_HostAddress}}/api/Beneficiaries/2/1
+Authorization: Bearer {{Token}}
+
+
+### Ali cannot view Ahmed's beneficiaries
+### Expected: 404 Not Found
+GET {{BankManagementAPI_HostAddress}}/api/Beneficiaries/3
+Authorization: Bearer {{Token}}
+
+
+### Ali cannot view Ahmed's beneficiary ID 1
+### Expected: 404 Not Found
+GET {{BankManagementAPI_HostAddress}}/api/Beneficiaries/3/1
+Authorization: Bearer {{Token}}
+
+
+### Ali cannot create a beneficiary under Ahmed's customer ID
+### Expected: 404 Not Found
+POST {{BankManagementAPI_HostAddress}}/api/Beneficiaries/3
+Authorization: Bearer {{Token}}
+Content-Type: application/json
+
+{
+  "beneficiaryAccountId": 1,
+  "nickname": "Unauthorized Beneficiary"
+}
+
+
+### Ali cannot update Ahmed's beneficiary
+### Expected: 404 Not Found
+PUT {{BankManagementAPI_HostAddress}}/api/Beneficiaries/3/1
+Authorization: Bearer {{Token}}
+Content-Type: application/json
+
+{
+  "nickname": "Unauthorized Update"
+}
+
+
+### Ali cannot deactivate Ahmed's beneficiary
+### Expected: 404 Not Found
+DELETE {{BankManagementAPI_HostAddress}}/api/Beneficiaries/3/1
+Authorization: Bearer {{Token}}
+
+
+
+  ### Customer can access own profile
+GET {{BankManagementAPI_HostAddress}}/api/customers/me
+Authorization: Bearer {{Token}}
+
+
+### Customer cannot access all customers
+### Expected: 403 Forbidden
+GET {{BankManagementAPI_HostAddress}}/api/customers
+Authorization: Bearer {{Token}}
+
+
+### Customer cannot access another customer by ID
+### Expected: 403 Forbidden
+GET {{BankManagementAPI_HostAddress}}/api/customers/3
+Authorization: Bearer {{Token}}
+
+### Admin Login
+POST {{BankManagementAPI_HostAddress}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@bankmanagement.local",
+  "password": "Yousaf@123"
+}
