@@ -1,4 +1,5 @@
 
+using Azure.Storage.Blobs;
 using BankManagementAPI.Data;
 using BankManagementAPI.Identity;
 using BankManagementAPI.Services;
@@ -8,6 +9,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
+using Microsoft.OpenApi;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -23,8 +25,30 @@ builder.Services.AddScoped<IBankTransactionService, BankTransactionService>();
 builder.Services.AddScoped<IAdminDashboardService, AdminDashboardService>();
 builder.Services.AddScoped<IBeneficiaryService, BeneficiaryService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+
+// Azure Blob Storage configuration
+builder.Services.AddSingleton(provider =>
+{
+    var connectionString = builder.Configuration[
+        "AzureBlobStorage:ConnectionString"];
+
+    if (string.IsNullOrWhiteSpace(connectionString))
+    {
+        throw new InvalidOperationException(
+            "Azure Blob Storage connection string is missing.");
+    }
+
+    return new BlobServiceClient(connectionString);
+});
+
+builder.Services.AddScoped<
+    IDocumentStorageService,
+    AzureBlobStorageService>();
+
+// Email configuration
 builder.Services.Configure<EmailSettings>(
     builder.Configuration.GetSection("Email"));
+
 builder.Services.AddSingleton<ISmtpClientFactory, SmtpClientFactory>();
 builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
 
@@ -65,6 +89,22 @@ builder.Services.AddAuthentication(options =>
 // Add controllers and OpenAPI
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT",
+        Description = "JWT Bearer Authentication"
+    });
+
+    options.AddSecurityRequirement(document =>
+        new OpenApiSecurityRequirement
+        {
+            [new OpenApiSecuritySchemeReference("Bearer", document)] = []
+        });
+});
 
 // Development CORS policy for the React frontend
 builder.Services.AddCors(options =>
@@ -108,7 +148,7 @@ using (var scope = app.Services.CreateScope())
         }
     }
 
-    // Read Admin credentials from User Secrets
+    // Read Admin credentials from application configuration
     var adminEmail = app.Configuration["Admin:Email"];
     var adminPassword = app.Configuration["Admin:Password"];
     var adminFullName = app.Configuration["Admin:FullName"];
@@ -181,6 +221,9 @@ using (var scope = app.Services.CreateScope())
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
+
+    app.UseSwagger();
+    app.UseSwaggerUI();
 }
 
 if (!app.Environment.IsDevelopment())

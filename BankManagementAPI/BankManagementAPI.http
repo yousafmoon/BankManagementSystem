@@ -23,6 +23,19 @@
 # }
 
 
+### Create a new customer - Ahmed
+POST {{BankManagementAPI_HostAddress}}/api/customers
+Authorization: Bearer {{AdminToken}}
+Content-Type: application/json
+
+{
+  "firstName": "Ahmed",
+  "lastName": "Khan",
+  "email": "ahmed.new@example.com",
+  "phone": "03001234567"
+}
+
+
 ### Get all customers
 ### Requires authentication
 ### Admin: Get all customers
@@ -49,6 +62,29 @@ Content-Type: application/json
   "phone": "03111234567"
 }
 
+
+### REGISTER NEW CUSTOMER
+### Run only after creating Ahmed in the Customers table.
+### IMPORTANT: Replace customerId 4 with the ID returned by the Create Customer request.
+POST {{BankManagementAPI_HostAddress}}/api/auth/register
+Content-Type: application/json
+
+{
+  "fullName": "Ahmed Khan",
+  "email": "ahmed.new@example.com",
+  "password": "Ahmed@123",
+  "confirmPassword": "Ahmed@123",
+  "customerId": 4
+}
+
+### LOGIN - AHMED NEW CUSTOMER
+POST http://localhost:8080/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "ahmed.new@example.com",
+  "password": "Ahmed@123"
+}
 
 ### Delete customer
 ### DO NOT RUN: may delete associated bank accounts.
@@ -282,20 +318,20 @@ Authorization: Bearer {{Token}}
 
 ### REGISTER CUSTOMER 2
 ### Already registered. Do not run again with the same email.
-# POST {{BankManagementAPI_HostAddress}}/api/auth/register
-# Content-Type: application/json
-#
-# {
-#   "fullName": "Ali Khan",
-#   "email": "ali.login@example.com",
-#   "password": "Bank@12345",
-#   "confirmPassword": "Bank@12345",
-#   "customerId": 2
-# }
+POST {{BankManagementAPI_HostAddress}}/api/auth/register
+Content-Type: application/json
+
+{
+  "fullName": "Ahmed Kayani",
+  "email": "ahmedkayani@gmail.com",
+  "password": "Ahmed@123",
+  "confirmPassword": "Ahmed@123",
+  "customerId": 3
+}
 
 
-### LOGIN CUSTOMER 2
-### Run this to obtain a fresh JWT token.
+### LOGIN CUSTOMER 2 - ALI
+### Run this to obtain a fresh JWT token and paste it into @Token above.
 POST {{BankManagementAPI_HostAddress}}/api/auth/login
 Content-Type: application/json
 
@@ -305,7 +341,25 @@ Content-Type: application/json
 }
 
 
-### Get my own customer profile
+### LOGIN NEW CUSTOMER - AHMED
+### Run after successful registration.
+### Copy the returned JWT and paste it into @AhmedToken above.
+POST {{BankManagementAPI_HostAddress}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "ahmed.new@example.com",
+  "password": "Ahmed@123"
+}
+
+
+### Get Ahmed's own customer profile
+GET {{BankManagementAPI_HostAddress}}/api/customers/me
+Authorization: Bearer {{AhmedToken}}
+
+
+### Get my own customer profile - Ali
+
 GET {{BankManagementAPI_HostAddress}}/api/customers/me
 Authorization: Bearer {{Token}}
 
@@ -454,6 +508,7 @@ Authorization: Bearer {{Token}}
 ### Expected: 403 Forbidden
 GET {{BankManagementAPI_HostAddress}}/api/customers/3
 Authorization: Bearer {{Token}}
+
 
 ### Admin Login
 POST {{BankManagementAPI_HostAddress}}/api/auth/login

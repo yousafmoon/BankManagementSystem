@@ -8,6 +8,7 @@ import { getApiErrorMessage } from "../../services/apiErrors";
 import { getAccountTransactions } from "../../services/bankTransactionService";
 import { getMyCustomerProfile } from "../../services/customerService";
 import { formatAmount, formatDate } from "../../utils/formatting";
+import CustomerDocuments from "../../components/customer/CustomerDocuments";
 
 type CustomerDashboardState =
   | { status: "loading" }
@@ -34,6 +35,7 @@ function CustomerDashboard() {
           getMyCustomerProfile(controller.signal),
           getMyBankAccounts(controller.signal),
         ]);
+
         if (controller.signal.aborted) {
           return;
         }
@@ -43,6 +45,7 @@ function CustomerDashboard() {
             getAccountTransactions(account.id, controller.signal),
           ),
         );
+
         if (controller.signal.aborted) {
           return;
         }
@@ -85,6 +88,7 @@ function CustomerDashboard() {
     }
 
     void loadDashboard();
+
     return () => controller.abort();
   }, []);
 
@@ -95,6 +99,7 @@ function CustomerDashboard() {
           Loading your dashboard...
         </p>
       )}
+
       {state.status === "error" && (
         <p
           className="rounded-xl border border-red-200 bg-red-50 p-6 text-red-700"
@@ -103,6 +108,7 @@ function CustomerDashboard() {
           {state.message}
         </p>
       )}
+
       {state.status === "loaded" && (
         <>
           <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -137,6 +143,7 @@ function CustomerDashboard() {
                 Manage accounts
               </Link>
             </div>
+
             {state.accounts.length === 0 ? (
               <p className="p-6 text-slate-600">
                 You do not have any active bank accounts.
@@ -209,6 +216,7 @@ function CustomerDashboard() {
                   Recent history from your accounts
                 </p>
               </div>
+
               {state.transactionsError ? (
                 <p className="p-5 text-sm text-amber-800" role="status">
                   Some transaction histories could not be loaded.
@@ -250,6 +258,7 @@ function CustomerDashboard() {
                   </table>
                 </div>
               )}
+
               <div className="border-t border-slate-100 px-5 py-3">
                 <Link
                   className="text-sm font-semibold text-cyan-800 hover:text-cyan-950"
@@ -260,6 +269,9 @@ function CustomerDashboard() {
               </div>
             </div>
           </section>
+
+          {/* Customer Azure Blob Storage document management */}
+          <CustomerDocuments />
         </>
       )}
     </div>
