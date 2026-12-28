@@ -23,32 +23,40 @@ function AIAssistantPage() {
   const isSubmittingRef = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
+  // Load previous conversations when the component mounts.
   useEffect(() => {
-    void loadConversations();
+    let isActive = true;
+
+    getAIConversations()
+      .then((result) => {
+        if (isActive) {
+          setConversations(result);
+        }
+      })
+      .catch((error: unknown) => {
+        if (isActive) {
+          setErrorMessage(
+            getApiErrorMessage(
+              error,
+              "Previous conversations could not be loaded.",
+            ),
+          );
+        }
+      })
+      .finally(() => {
+        if (isActive) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      isActive = false;
+    };
   }, []);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, pendingPrompt]);
-
-  async function loadConversations() {
-    try {
-      setIsLoading(true);
-      setErrorMessage("");
-
-      const result = await getAIConversations();
-      setConversations(result);
-    } catch (error: unknown) {
-      setErrorMessage(
-        getApiErrorMessage(
-          error,
-          "Previous conversations could not be loaded.",
-        ),
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  }
 
   function handleNewConversation() {
     if (isSubmittingRef.current || isLoadingConversation) {
