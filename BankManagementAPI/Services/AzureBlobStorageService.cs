@@ -2,7 +2,9 @@
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using BankManagementAPI.DTOs.Documents;
+using BankManagementAPI.Logging;
 using BankManagementAPI.Services.Interfaces;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Text;
 
 namespace BankManagementAPI.Services
@@ -10,13 +12,16 @@ namespace BankManagementAPI.Services
     public class AzureBlobStorageService : IDocumentStorageService
     {
         private readonly BlobServiceClient _blobServiceClient;
+        private readonly ILogger<AzureBlobStorageService> _logger;
 
         private const string ContainerName = "bank-documents";
 
         public AzureBlobStorageService(
-            BlobServiceClient blobServiceClient)
+            BlobServiceClient blobServiceClient,
+            ILogger<AzureBlobStorageService>? logger = null)
         {
             _blobServiceClient = blobServiceClient;
+            _logger = logger ?? NullLogger<AzureBlobStorageService>.Instance;
         }
 
         // UPLOAD CUSTOMER DOCUMENT
@@ -71,6 +76,13 @@ namespace BankManagementAPI.Services
                         ["uploadedat"] = uploadedAt
                     }
                 });
+
+            _logger.LogInformation(
+                LoggingEventIds.DocumentOperationCompleted,
+                "Document upload completed for CustomerId {CustomerId} with FileSize {FileSize} and Extension {Extension}",
+                customerId,
+                file.Length,
+                extension);
 
             return new DocumentUploadResponseDto
             {
@@ -127,9 +139,17 @@ namespace BankManagementAPI.Services
                 });
             }
 
-            return documents
+            var result = documents
                 .OrderByDescending(document => document.UploadedAt)
                 .ToList();
+
+            _logger.LogInformation(
+                LoggingEventIds.DocumentOperationCompleted,
+                "Document listing completed for CustomerId {CustomerId} with DocumentCount {DocumentCount}",
+                customerId,
+                result.Count);
+
+            return result;
         }
 
 
@@ -143,6 +163,10 @@ namespace BankManagementAPI.Services
             if (string.IsNullOrWhiteSpace(safeFileName) ||
                 safeFileName != fileName)
             {
+                _logger.LogWarning(
+                    LoggingEventIds.DocumentOperationFailed,
+                    "Document download rejected because the file path was invalid for CustomerId {CustomerId}",
+                    customerId);
                 return null;
             }
 
@@ -157,11 +181,20 @@ namespace BankManagementAPI.Services
 
             if (!await blobClient.ExistsAsync())
             {
+                _logger.LogWarning(
+                    LoggingEventIds.DocumentOperationFailed,
+                    "Document download requested for a missing document for CustomerId {CustomerId}",
+                    customerId);
                 return null;
             }
 
             var result =
                 await blobClient.DownloadStreamingAsync();
+
+            _logger.LogInformation(
+                LoggingEventIds.DocumentOperationCompleted,
+                "Document download completed for CustomerId {CustomerId}",
+                customerId);
 
             return result.Value.Content;
         }
@@ -176,6 +209,10 @@ namespace BankManagementAPI.Services
             if (string.IsNullOrWhiteSpace(safeFileName) ||
                 safeFileName != fileName)
             {
+                _logger.LogWarning(
+                    LoggingEventIds.DocumentOperationFailed,
+                    "Document deletion rejected because the file path was invalid for CustomerId {CustomerId}",
+                    customerId);
                 return false;
             }
 
@@ -189,6 +226,12 @@ namespace BankManagementAPI.Services
                 containerClient.GetBlobClient(blobName);
 
             var result = await blobClient.DeleteIfExistsAsync();
+
+            _logger.LogInformation(
+                LoggingEventIds.DocumentOperationCompleted,
+                "Document deletion completed for CustomerId {CustomerId} with Deleted {Deleted}",
+                customerId,
+                result.Value);
 
             return result.Value;
         }

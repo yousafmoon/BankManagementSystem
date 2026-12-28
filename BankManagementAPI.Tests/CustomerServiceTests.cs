@@ -4,6 +4,7 @@ using BankManagementAPI.DTOs;
 using BankManagementAPI.Models;
 using BankManagementAPI.Services;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Distributed;
 
 namespace BankManagementAPI.Tests;
 
@@ -238,5 +239,26 @@ public class CustomerServiceTests
 
         Assert.Null(result);
         Assert.Empty(await context.Customers.ToListAsync());
+    }
+
+    [Fact]
+    public async Task CreateCustomerAsync_InvalidatesSummaryCacheAfterSave()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var context = new ApplicationDbContext(options);
+        var cache = new TestDistributedCache();
+        await cache.SetStringAsync("admin-dashboard:summary", "summary");
+        var service = new CustomerService(context, cache: cache);
+
+        await service.CreateCustomerAsync(new CustomerCreateDto
+        {
+            FirstName = "Cache",
+            LastName = "Test",
+            Email = "cache.test@example.com"
+        });
+
+        Assert.Contains("admin-dashboard:summary", cache.RemovedKeys);
     }
 }

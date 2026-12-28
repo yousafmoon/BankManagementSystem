@@ -1,19 +1,30 @@
 ﻿
+using BankManagementAPI.Caching;
 using BankManagementAPI.Data;
 using BankManagementAPI.DTOs;
 using BankManagementAPI.Models;
+using BankManagementAPI.Logging;
 using BankManagementAPI.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BankManagementAPI.Services
 {
     public class CustomerService : ICustomerService
     {
         private readonly ApplicationDbContext _context;
+        private readonly ILogger<CustomerService> _logger;
+        private readonly IDistributedCache? _cache;
 
-        public CustomerService(ApplicationDbContext context)
+        public CustomerService(
+            ApplicationDbContext context,
+            ILogger<CustomerService>? logger = null,
+            IDistributedCache? cache = null)
         {
             _context = context;
+            _logger = logger ?? NullLogger<CustomerService>.Instance;
+            _cache = cache;
         }
 
         public async Task<CustomerResponseDto> CreateCustomerAsync(
@@ -34,6 +45,13 @@ namespace BankManagementAPI.Services
 
             // 3. Save customer into SQL Server
             await _context.SaveChangesAsync();
+
+            await AdminDashboardCache.RemoveSummaryAsync(_cache, _logger);
+
+            _logger.LogInformation(
+                LoggingEventIds.CustomerCreated,
+                "Customer created with CustomerId {CustomerId}",
+                customer.Id);
 
             // 4. Prepare response DTO
             var response = new CustomerResponseDto
@@ -102,6 +120,13 @@ namespace BankManagementAPI.Services
             customer.Phone = dto.Phone;
             // Save changes to the database
             await _context.SaveChangesAsync();
+
+            await AdminDashboardCache.RemoveSummaryAsync(_cache, _logger);
+
+            _logger.LogInformation(
+                LoggingEventIds.CustomerUpdated,
+                "Customer updated with CustomerId {CustomerId}",
+                customer.Id);
             var response = new CustomerResponseDto
             {
                 Id = customer.Id,
@@ -123,6 +148,13 @@ namespace BankManagementAPI.Services
             }
             _context.Customers.Remove(customer);
             await _context.SaveChangesAsync();
+
+            await AdminDashboardCache.RemoveAllAsync(_cache, _logger);
+
+            _logger.LogInformation(
+                LoggingEventIds.CustomerDeleted,
+                "Customer deleted with CustomerId {CustomerId}",
+                id);
             return true;
         }
 

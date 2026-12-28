@@ -1,19 +1,30 @@
 ﻿
+using BankManagementAPI.Caching;
 using BankManagementAPI.Data;
 using BankManagementAPI.DTOs;
 using BankManagementAPI.Models;
+using BankManagementAPI.Logging;
 using BankManagementAPI.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BankManagementAPI.Services
 {
     public class BankAccountService : IBankAccountService
     {
         private readonly ApplicationDbContext _context;
+        private readonly ILogger<BankAccountService> _logger;
+        private readonly IDistributedCache? _cache;
 
-        public BankAccountService(ApplicationDbContext context)
+        public BankAccountService(
+            ApplicationDbContext context,
+            ILogger<BankAccountService>? logger = null,
+            IDistributedCache? cache = null)
         {
             _context = context;
+            _logger = logger ?? NullLogger<BankAccountService>.Instance;
+            _cache = cache;
         }
 
         // CREATE BANK ACCOUNT
@@ -43,6 +54,14 @@ namespace BankManagementAPI.Services
             _context.BankAccounts.Add(account);
 
             await _context.SaveChangesAsync();
+
+            await AdminDashboardCache.RemoveSummaryAsync(_cache, _logger);
+
+            _logger.LogInformation(
+                LoggingEventIds.AccountCreated,
+                "Bank account created with AccountId {AccountId} for CustomerId {CustomerId}",
+                account.Id,
+                account.CustomerId);
 
             return new BankAccountResponseDto
             {
@@ -119,6 +138,11 @@ namespace BankManagementAPI.Services
 
             await _context.SaveChangesAsync();
 
+            _logger.LogInformation(
+                LoggingEventIds.AccountUpdated,
+                "Bank account updated with AccountId {AccountId}",
+                account.Id);
+
             return new BankAccountResponseDto
             {
                 Id = account.Id,
@@ -146,6 +170,13 @@ namespace BankManagementAPI.Services
             account.IsActive = false;
 
             await _context.SaveChangesAsync();
+
+            await AdminDashboardCache.RemoveAllAsync(_cache, _logger);
+
+            _logger.LogInformation(
+                LoggingEventIds.AccountClosed,
+                "Bank account closed with AccountId {AccountId}",
+                account.Id);
 
             return true;
         }

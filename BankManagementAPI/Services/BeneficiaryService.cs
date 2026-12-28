@@ -2,18 +2,24 @@
 using BankManagementAPI.Data;
 using BankManagementAPI.DTOs;
 using BankManagementAPI.Models;
+using BankManagementAPI.Logging;
 using BankManagementAPI.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BankManagementAPI.Services
 {
     public class BeneficiaryService : IBeneficiaryService
     {
         private readonly ApplicationDbContext _context;
+        private readonly ILogger<BeneficiaryService> _logger;
 
-        public BeneficiaryService(ApplicationDbContext context)
+        public BeneficiaryService(
+            ApplicationDbContext context,
+            ILogger<BeneficiaryService>? logger = null)
         {
             _context = context;
+            _logger = logger ?? NullLogger<BeneficiaryService>.Instance;
         }
 
         // CREATE BENEFICIARY
@@ -77,6 +83,12 @@ namespace BankManagementAPI.Services
             _context.Beneficiaries.Add(beneficiary);
 
             await _context.SaveChangesAsync();
+
+            _logger.LogInformation(
+                LoggingEventIds.BeneficiaryCreated,
+                "Beneficiary created with BeneficiaryId {BeneficiaryId} for CustomerId {CustomerId}",
+                beneficiary.Id,
+                customerId);
 
             return MapToResponse(beneficiary, account);
         }
@@ -143,6 +155,12 @@ namespace BankManagementAPI.Services
 
             await _context.SaveChangesAsync();
 
+            _logger.LogInformation(
+                LoggingEventIds.BeneficiaryUpdated,
+                "Beneficiary updated with BeneficiaryId {BeneficiaryId} for CustomerId {CustomerId}",
+                beneficiary.Id,
+                customerId);
+
             return MapToResponse(
                 beneficiary,
                 beneficiary.BeneficiaryAccount);
@@ -167,6 +185,12 @@ namespace BankManagementAPI.Services
             beneficiary.IsActive = false;
 
             await _context.SaveChangesAsync();
+
+            _logger.LogInformation(
+                LoggingEventIds.BeneficiaryDeactivated,
+                "Beneficiary deactivated with BeneficiaryId {BeneficiaryId} for CustomerId {CustomerId}",
+                beneficiary.Id,
+                customerId);
 
             return true;
         }

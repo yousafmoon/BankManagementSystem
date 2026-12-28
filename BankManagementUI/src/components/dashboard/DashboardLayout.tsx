@@ -16,6 +16,7 @@ const pageTitles: Record<string, string> = {
   "/transaction-history": "Transaction History",
   "/admin-transactions": "Transactions",
   "/beneficiaries": "Beneficiaries",
+  "/ai-assistant": "AI Assistant",
 };
 
 function DashboardLayout() {

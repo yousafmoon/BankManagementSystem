@@ -23,6 +23,33 @@ services:
       retries: 10
       start_period: 30s
 
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite
+    container_name: bankmanagement-azurite
+    command: azurite --blobHost 0.0.0.0 --blobPort 10000 --location /data
+    ports:
+      - "10000:10000"
+    volumes:
+      - azurite_data:/data
+    networks:
+      - bankmanagement-network
+    restart: unless-stopped
+
+
+  redis:
+    image: redis:7-alpine
+    container_name: bankmanagement-redis
+    command: redis-server --appendonly no
+    networks:
+      - bankmanagement-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+
   api:
     build:
       context: ./BankManagementAPI
@@ -31,9 +58,12 @@ services:
     container_name: bankmanagement-api
     environment:
       ASPNETCORE_ENVIRONMENT: Development
+      OPENAI__APIKEY: ${OPENAI_API_KEY}
       ASPNETCORE_HTTP_PORTS: 8080
       ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=BankManagementDB;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;MultipleActiveResultSets=true"
+      ConnectionStrings__HangfireConnection: "Server=sqlserver,1433;Database=BankManagementHangfire;User Id=HangfireUser;Password=${HANGFIRE_DB_PASSWORD:?Set HANGFIRE_DB_PASSWORD in .env};TrustServerCertificate=True"
       Jwt__Key: ${JWT_KEY}
+      ConnectionStrings__Redis: redis:6379
       Admin__Email: ${ADMIN_EMAIL}
       Admin__Password: ${ADMIN_PASSWORD}
       Admin__FullName: ${ADMIN_FULLNAME}
@@ -43,6 +73,8 @@ services:
     depends_on:
       sqlserver:
         condition: service_healthy
+      azurite:
+        condition: service_started
     networks:
       - bankmanagement-network
     restart: unless-stopped
@@ -67,3 +99,4 @@ networks:
 
 volumes:
   sqlserver_data:
+  azurite_data:

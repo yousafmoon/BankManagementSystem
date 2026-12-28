@@ -3,6 +3,7 @@ using BankManagementAPI.DTOs;
 using BankManagementAPI.Models;
 using BankManagementAPI.Services;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Distributed;
 
 namespace BankManagementAPI.Tests;
 
@@ -149,6 +150,101 @@ public class BankAccountServiceTests
         var account = Assert.Single(result);
         Assert.Equal("CUSTOMER1A", account.AccountNumber);
         Assert.Equal(1, account.CustomerId);
+    }
+
+    [Fact]
+    public async Task UpdateAccountType_DoesNotInvalidateSummaryCache()
+    {
+        await using var context = CreateContext();
+        var account = new BankAccount
+        {
+            AccountNumber = "TYPE001",
+            AccountType = "Checking",
+            CustomerId = 1,
+            IsActive = true
+        };
+        context.BankAccounts.Add(account);
+        await context.SaveChangesAsync();
+
+        var cache = new TestDistributedCache();
+        var service = new BankAccountService(context, cache: cache);
+
+        await service.UpdateAccountAsync(account.Id,
+            new BankAccountUpdateDto { AccountType = "Savings" });
+
+        Assert.DoesNotContain("admin-dashboard:summary", cache.RemovedKeys);
+    }
+
+    [Fact]
+    public async Task CloseAccountAsync_InvalidatesAllDashboardCachesAfterSave()
+    {
+        await using var context = CreateContext();
+        var account = new BankAccount
+        {
+            AccountNumber = "CLOSECACHE001",
+            AccountType = "Checking",
+            CustomerId = 1,
+            IsActive = true
+        };
+        context.BankAccounts.Add(account);
+        await context.SaveChangesAsync();
+
+        var cache = new TestDistributedCache();
+        var service = new BankAccountService(context, cache: cache);
+
+        var result = await service.CloseAccountAsync(account.Id);
+
+        Assert.True(result);
+        Assert.Contains("admin-dashboard:summary", cache.RemovedKeys);
+        Assert.Contains("admin-dashboard:recent-transactions", cache.RemovedKeys);
+    }
+
+    [Fact]
+    public async Task CloseAccountAsync_RedisFailureDoesNotFailSuccessfulClose()
+    {
+        await using var context = CreateContext();
+        var account = new BankAccount
+        {
+            AccountNumber = "CLOSECACHE002",
+            AccountType = "Checking",
+            CustomerId = 1,
+            IsActive = true
+        };
+        context.BankAccounts.Add(account);
+        await context.SaveChangesAsync();
+
+        var cache = new TestDistributedCache { ThrowOnRemove = true };
+        var service = new BankAccountService(context, cache: cache);
+
+        var result = await service.CloseAccountAsync(account.Id);
+
+        Assert.True(result);
+        Assert.False((await context.BankAccounts.SingleAsync()).IsActive);
+    }
+
+    [Fact]
+    public async Task CreateAccountAsync_InvalidatesSummaryCacheAfterSave()
+    {
+        await using var context = CreateContext();
+        var customer = new Customer
+        {
+            FirstName = "Account",
+            LastName = "Customer",
+            Email = "account.cache@example.com"
+        };
+        context.Customers.Add(customer);
+        await context.SaveChangesAsync();
+
+        var cache = new TestDistributedCache();
+        var service = new BankAccountService(context, cache: cache);
+
+        await service.CreateAccountAsync(new BankAccountCreateDto
+        {
+            CustomerId = customer.Id,
+            AccountType = "Checking"
+        });
+
+        Assert.Contains("admin-dashboard:summary", cache.RemovedKeys);
     }
 
     private static ApplicationDbContext CreateContext()

@@ -19,6 +19,12 @@ namespace BankManagementAPI.Services.Interfaces
         Task<List<BankTransactionResponseDto>> GetTransactionsByAccountIdAsync(
             int accountId);
 
+        // Get recent transaction history for one authenticated customer
+        Task<List<BankTransactionResponseDto>>
+            GetTransactionsByCustomerIdAsync(
+                int customerId,
+                int limit = 20);
+
         // Transfer money between two accounts
         Task<List<BankTransactionResponseDto>> TransferAsync(
      int senderAccountId,

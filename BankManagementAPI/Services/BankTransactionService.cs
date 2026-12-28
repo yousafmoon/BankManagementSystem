@@ -1,19 +1,31 @@
 ﻿
+using BankManagementAPI.Caching;
 using BankManagementAPI.Data;
 using BankManagementAPI.DTOs;
 using BankManagementAPI.Models;
+using BankManagementAPI.Logging;
 using BankManagementAPI.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Logging.Abstractions;
+using System.Runtime.ExceptionServices;
 
 namespace BankManagementAPI.Services
 {
     public class BankTransactionService : IBankTransactionService
     {
         private readonly ApplicationDbContext _context;
+        private readonly ILogger<BankTransactionService> _logger;
+        private readonly IDistributedCache? _cache;
 
-        public BankTransactionService(ApplicationDbContext context)
+        public BankTransactionService(
+            ApplicationDbContext context,
+            ILogger<BankTransactionService>? logger = null,
+            IDistributedCache? cache = null)
         {
             _context = context;
+            _logger = logger ?? NullLogger<BankTransactionService>.Instance;
+            _cache = cache;
         }
 
         // DEPOSIT MONEY
@@ -26,17 +38,29 @@ namespace BankManagementAPI.Services
 
             if (account == null)
             {
+                _logger.LogWarning(
+                    LoggingEventIds.TransactionRejected,
+                    "Deposit rejected because the account was not found for AccountId {AccountId}",
+                    accountId);
                 throw new KeyNotFoundException("Bank account not found.");
             }
 
             if (!account.IsActive)
             {
+                _logger.LogWarning(
+                    LoggingEventIds.TransactionRejected,
+                    "Deposit rejected because the account is inactive for AccountId {AccountId}",
+                    accountId);
                 throw new InvalidOperationException(
                     "Cannot deposit into a closed account.");
             }
 
             if (dto.Amount <= 0)
             {
+                _logger.LogWarning(
+                    LoggingEventIds.TransactionRejected,
+                    "Deposit rejected because the amount was invalid for AccountId {AccountId}",
+                    accountId);
                 throw new ArgumentException(
                     "Deposit amount must be greater than zero.");
             }
@@ -67,6 +91,14 @@ namespace BankManagementAPI.Services
 
                 await dbTransaction.CommitAsync();
 
+                await AdminDashboardCache.RemoveAllAsync(_cache, _logger);
+
+                _logger.LogInformation(
+                    LoggingEventIds.DepositCompleted,
+                    "Deposit completed for AccountId {AccountId} with TransactionId {TransactionId}",
+                    account.Id,
+                    transaction.Id);
+
                 return new BankTransactionResponseDto
                 {
                     Id = transaction.Id,
@@ -79,9 +111,22 @@ namespace BankManagementAPI.Services
                     CreatedAt = transaction.CreatedAt
                 };
             }
-            catch
+            catch (Exception exception)
             {
-                await dbTransaction.RollbackAsync();
+                try
+                {
+                    await dbTransaction.RollbackAsync();
+                }
+                catch (Exception rollbackException)
+                {
+                    _logger.LogCritical(
+                        LoggingEventIds.TransactionRollbackFailed,
+                        rollbackException,
+                        "Deposit rollback failed for AccountId {AccountId}. OriginalErrorType: {OriginalErrorType}",
+                        accountId,
+                        exception.GetType().Name);
+                    ExceptionDispatchInfo.Capture(exception).Throw();
+                }
                 throw;
             }
         }
@@ -96,23 +141,39 @@ namespace BankManagementAPI.Services
 
             if (account == null)
             {
+                _logger.LogWarning(
+                    LoggingEventIds.TransactionRejected,
+                    "Withdrawal rejected because the account was not found for AccountId {AccountId}",
+                    accountId);
                 throw new KeyNotFoundException("Bank account not found.");
             }
 
             if (!account.IsActive)
             {
+                _logger.LogWarning(
+                    LoggingEventIds.TransactionRejected,
+                    "Withdrawal rejected because the account is inactive for AccountId {AccountId}",
+                    accountId);
                 throw new InvalidOperationException(
                     "Cannot withdraw from a closed account.");
             }
 
             if (dto.Amount <= 0)
             {
+                _logger.LogWarning(
+                    LoggingEventIds.TransactionRejected,
+                    "Withdrawal rejected because the amount was invalid for AccountId {AccountId}",
+                    accountId);
                 throw new ArgumentException(
                     "Withdrawal amount must be greater than zero.");
             }
 
             if (dto.Amount > account.Balance)
             {
+                _logger.LogWarning(
+                    LoggingEventIds.TransactionRejected,
+                    "Withdrawal rejected because the account had insufficient funds for AccountId {AccountId}",
+                    accountId);
                 throw new InvalidOperationException(
                     "Insufficient balance for this withdrawal.");
             }
@@ -143,6 +204,14 @@ namespace BankManagementAPI.Services
 
                 await dbTransaction.CommitAsync();
 
+                await AdminDashboardCache.RemoveAllAsync(_cache, _logger);
+
+                _logger.LogInformation(
+                    LoggingEventIds.WithdrawalCompleted,
+                    "Withdrawal completed for AccountId {AccountId} with TransactionId {TransactionId}",
+                    account.Id,
+                    transaction.Id);
+
                 return new BankTransactionResponseDto
                 {
                     Id = transaction.Id,
@@ -155,9 +224,22 @@ namespace BankManagementAPI.Services
                     CreatedAt = transaction.CreatedAt
                 };
             }
-            catch
+            catch (Exception exception)
             {
-                await dbTransaction.RollbackAsync();
+                try
+                {
+                    await dbTransaction.RollbackAsync();
+                }
+                catch (Exception rollbackException)
+                {
+                    _logger.LogCritical(
+                        LoggingEventIds.TransactionRollbackFailed,
+                        rollbackException,
+                        "Withdrawal rollback failed for AccountId {AccountId}. OriginalErrorType: {OriginalErrorType}",
+                        accountId,
+                        exception.GetType().Name);
+                    ExceptionDispatchInfo.Capture(exception).Throw();
+                }
                 throw;
             }
         }
@@ -171,6 +253,10 @@ namespace BankManagementAPI.Services
 
             if (!accountExists)
             {
+                _logger.LogWarning(
+                    LoggingEventIds.TransactionRejected,
+                    "Transaction history request rejected because the account was not found for AccountId {AccountId}",
+                    accountId);
                 throw new KeyNotFoundException("Bank account not found.");
             }
 
@@ -193,6 +279,35 @@ namespace BankManagementAPI.Services
             return transactions;
         }
 
+        // GET RECENT CUSTOMER TRANSACTION HISTORY
+        public async Task<List<BankTransactionResponseDto>>
+            GetTransactionsByCustomerIdAsync(
+                int customerId,
+                int limit = 20)
+        {
+            limit = Math.Clamp(limit, 1, 20);
+
+            return await _context.BankTransactions
+                .AsNoTracking()
+                .Where(t =>
+                    t.BankAccount.CustomerId == customerId &&
+                    t.BankAccount.IsActive)
+                .OrderByDescending(t => t.CreatedAt)
+                .Take(limit)
+                .Select(t => new BankTransactionResponseDto
+                {
+                    Id = t.Id,
+                    AccountId = t.AccountId,
+                    TransactionType = t.TransactionType,
+                    Amount = t.Amount,
+                    BalanceBefore = t.BalanceBefore,
+                    BalanceAfter = t.BalanceAfter,
+                    ReferenceNumber = t.ReferenceNumber,
+                    CreatedAt = t.CreatedAt
+                })
+                .ToListAsync();
+        }
+
         // TRANSFER MONEY BETWEEN TWO ACCOUNTS
         public async Task<List<BankTransactionResponseDto>> TransferAsync(
             int senderAccountId,
@@ -200,12 +315,20 @@ namespace BankManagementAPI.Services
         {
             if (dto.Amount <= 0)
             {
+                _logger.LogWarning(
+                    LoggingEventIds.TransactionRejected,
+                    "Transfer rejected because the amount was invalid for AccountId {AccountId}",
+                    senderAccountId);
                 throw new InvalidOperationException(
                     "Transfer amount must be greater than zero.");
             }
 
             if (senderAccountId == dto.ReceiverAccountId)
             {
+                _logger.LogWarning(
+                    LoggingEventIds.TransactionRejected,
+                    "Transfer rejected because sender and receiver accounts matched for AccountId {AccountId}",
+                    senderAccountId);
                 throw new InvalidOperationException(
                     "Cannot transfer money to the same account.");
             }
@@ -290,6 +413,14 @@ namespace BankManagementAPI.Services
                 // Commit all changes together
                 await dbTransaction.CommitAsync();
 
+                await AdminDashboardCache.RemoveAllAsync(_cache, _logger);
+
+                _logger.LogInformation(
+                    LoggingEventIds.TransferCompleted,
+                    "Transfer completed for sender AccountId {SenderAccountId} with receiver AccountId {ReceiverAccountId}",
+                    sender.Id,
+                    receiver.Id);
+
                 // Return both transaction records
                 return new List<BankTransactionResponseDto>
                 {
@@ -317,9 +448,23 @@ namespace BankManagementAPI.Services
                     }
                 };
             }
-            catch
+            catch (Exception exception)
             {
-                await dbTransaction.RollbackAsync();
+                try
+                {
+                    await dbTransaction.RollbackAsync();
+                }
+                catch (Exception rollbackException)
+                {
+                    _logger.LogCritical(
+                        LoggingEventIds.TransactionRollbackFailed,
+                        rollbackException,
+                        "Transfer rollback failed for sender AccountId {SenderAccountId} and receiver AccountId {ReceiverAccountId}. OriginalErrorType: {OriginalErrorType}",
+                        senderAccountId,
+                        dto.ReceiverAccountId,
+                        exception.GetType().Name);
+                    ExceptionDispatchInfo.Capture(exception).Throw();
+                }
                 throw;
             }
         }

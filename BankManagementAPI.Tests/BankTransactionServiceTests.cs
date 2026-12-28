@@ -4,6 +4,8 @@ using BankManagementAPI.Models;
 using BankManagementAPI.Services;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Caching.Distributed;
 
 namespace BankManagementAPI.Tests;
 
@@ -102,6 +104,112 @@ public class BankTransactionServiceTests
     }
 
     [Fact]
+    public async Task GetTransactionsByCustomerIdAsync_ReturnsOnlyCustomerAccountsAndLimitsResults()
+    {
+        await using var database = await CreateDatabaseAsync();
+
+        var customerOne = new Customer
+        {
+            FirstName = "Customer",
+            LastName = "One",
+            Email = "one@example.com"
+        };
+        var customerTwo = new Customer
+        {
+            FirstName = "Customer",
+            LastName = "Two",
+            Email = "two@example.com"
+        };
+        database.Context.Customers.AddRange(customerOne, customerTwo);
+        await database.Context.SaveChangesAsync();
+
+        var accountOne = new BankAccount
+        {
+            AccountNumber = "ONE-CHECKING",
+            AccountType = "Checking",
+            Balance = 1000m,
+            CustomerId = customerOne.Id,
+            IsActive = true
+        };
+        var accountTwo = new BankAccount
+        {
+            AccountNumber = "TWO-CHECKING",
+            AccountType = "Checking",
+            Balance = 2000m,
+            CustomerId = customerTwo.Id,
+            IsActive = true
+        };
+        var inactiveAccount = new BankAccount
+        {
+            AccountNumber = "ONE-CLOSED",
+            AccountType = "Savings",
+            Balance = 300m,
+            CustomerId = customerOne.Id,
+            IsActive = false
+        };
+        database.Context.BankAccounts.AddRange(accountOne, accountTwo, inactiveAccount);
+        await database.Context.SaveChangesAsync();
+
+        for (var index = 1; index <= 25; index++)
+        {
+            database.Context.BankTransactions.Add(new BankTransaction
+            {
+                AccountId = accountOne.Id,
+                TransactionType = "Deposit",
+                Amount = index,
+                BalanceBefore = 1000m,
+                BalanceAfter = 1000m + index,
+                ReferenceNumber = $"ONE-{index}",
+                CreatedAt = DateTime.UtcNow.AddMinutes(index)
+            });
+        }
+
+        database.Context.BankTransactions.AddRange(
+            new BankTransaction
+            {
+                AccountId = accountTwo.Id,
+                TransactionType = "Withdrawal",
+                Amount = 999m,
+                BalanceBefore = 2000m,
+                BalanceAfter = 1001m,
+                ReferenceNumber = "TWO-PRIVATE",
+                CreatedAt = DateTime.UtcNow.AddMinutes(100)
+            },
+            new BankTransaction
+            {
+                AccountId = inactiveAccount.Id,
+                TransactionType = "Deposit",
+                Amount = 300m,
+                BalanceBefore = 0m,
+                BalanceAfter = 300m,
+                ReferenceNumber = "ONE-INACTIVE",
+                CreatedAt = DateTime.UtcNow.AddMinutes(101)
+            });
+        await database.Context.SaveChangesAsync();
+
+        var service = new BankTransactionService(database.Context);
+
+        var customerOneResult =
+            await service.GetTransactionsByCustomerIdAsync(customerOne.Id);
+        var customerTwoResult =
+            await service.GetTransactionsByCustomerIdAsync(customerTwo.Id);
+
+        Assert.Equal(20, customerOneResult.Count);
+        Assert.Single(customerTwoResult);
+        Assert.All(customerOneResult, transaction =>
+            Assert.Equal(accountOne.Id, transaction.AccountId));
+        Assert.DoesNotContain(customerOneResult, transaction =>
+            transaction.ReferenceNumber == "TWO-PRIVATE" ||
+            transaction.ReferenceNumber == "ONE-INACTIVE");
+        Assert.Equal(accountTwo.Id, customerTwoResult[0].AccountId);
+        Assert.True(customerOneResult
+            .Select(transaction => transaction.CreatedAt)
+            .SequenceEqual(customerOneResult
+                .Select(transaction => transaction.CreatedAt)
+                .OrderByDescending(createdAt => createdAt)));
+    }
+
+    [Fact]
     public async Task TransferAsync_MovesMoney_AndCreatesMatchingTransferRecords()
     {
         await using var database = await CreateDatabaseAsync();
@@ -165,12 +273,236 @@ public class BankTransactionServiceTests
         Assert.Empty(await database.Context.BankTransactions.ToListAsync());
     }
 
-    private static async Task<TestDatabase> CreateDatabaseAsync()
+    [Fact]
+    public async Task DepositAsync_InvalidatesDashboardCachesAfterCommit()
+    {
+        var events = new List<string>();
+        await using var database = await CreateDatabaseAsync(
+            new RecordingTransactionInterceptor(events));
+        var account = await AddAccountAsync(database.Context, 100m);
+        events.Clear();
+        var cache = new TestDistributedCache(events);
+        var service = new BankTransactionService(database.Context, cache: cache);
+
+        await service.DepositAsync(account.Id, new DepositRequestDto { Amount = 25m });
+
+        Assert.Contains("admin-dashboard:summary", cache.RemovedKeys);
+        Assert.Contains("admin-dashboard:recent-transactions", cache.RemovedKeys);
+        AssertCacheInvalidationFollowsCommit(events);
+    }
+
+    [Fact]
+    public async Task WithdrawalAsync_InvalidatesDashboardCachesAfterCommit()
+    {
+        var events = new List<string>();
+        await using var database = await CreateDatabaseAsync(
+            new RecordingTransactionInterceptor(events));
+        var account = await AddAccountAsync(database.Context, 100m);
+        events.Clear();
+        var cache = new TestDistributedCache(events);
+        var service = new BankTransactionService(database.Context, cache: cache);
+
+        await service.WithdrawAsync(account.Id, new WithdrawalRequestDto { Amount = 25m });
+
+        Assert.Contains("admin-dashboard:summary", cache.RemovedKeys);
+        Assert.Contains("admin-dashboard:recent-transactions", cache.RemovedKeys);
+        AssertCacheInvalidationFollowsCommit(events);
+    }
+
+    [Fact]
+    public async Task TransferAsync_InvalidatesDashboardCachesAfterCommit()
+    {
+        var events = new List<string>();
+        await using var database = await CreateDatabaseAsync(
+            new RecordingTransactionInterceptor(events));
+        var sender = await AddAccountAsync(database.Context, 100m);
+        var receiver = await AddAccountAsync(database.Context, 50m);
+        events.Clear();
+        var cache = new TestDistributedCache(events);
+        var service = new BankTransactionService(database.Context, cache: cache);
+
+        await service.TransferAsync(sender.Id, new TransferRequestDto
+        {
+            ReceiverAccountId = receiver.Id,
+            Amount = 25m
+        });
+
+        Assert.Contains("admin-dashboard:summary", cache.RemovedKeys);
+        Assert.Contains("admin-dashboard:recent-transactions", cache.RemovedKeys);
+        AssertCacheInvalidationFollowsCommit(events);
+    }
+
+    [Fact]
+    public async Task RejectedTransactionDoesNotInvalidateDashboardCaches()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var account = await AddAccountAsync(database.Context, 10m);
+        var cache = new TestDistributedCache();
+        var service = new BankTransactionService(database.Context, cache: cache);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.WithdrawAsync(account.Id,
+                new WithdrawalRequestDto { Amount = 20m }));
+
+        Assert.Empty(cache.RemovedKeys);
+    }
+
+    [Fact]
+    public async Task DepositAsync_RollsBackWithoutInvalidatingCaches_WhenCommitFails()
+    {
+        var failureInterceptor = new FailingTransactionCommitInterceptor();
+        await using var database = await CreateDatabaseAsync(failureInterceptor);
+        var account = await AddAccountAsync(database.Context, 100m);
+        var cache = new TestDistributedCache();
+        var service = new BankTransactionService(database.Context, cache: cache);
+        failureInterceptor.FailNextCommit = true;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.DepositAsync(account.Id, new DepositRequestDto { Amount = 25m }));
+
+        database.Context.ChangeTracker.Clear();
+        var savedAccount = await database.Context.BankAccounts.SingleAsync();
+        Assert.Equal(100m, savedAccount.Balance);
+        Assert.Empty(await database.Context.BankTransactions.ToListAsync());
+        Assert.Empty(cache.RemovedKeys);
+    }
+
+    [Fact]
+    public async Task WithdrawalAsync_RollsBackWithoutInvalidatingCaches_WhenCommitFails()
+    {
+        var failureInterceptor = new FailingTransactionCommitInterceptor();
+        await using var database = await CreateDatabaseAsync(failureInterceptor);
+        var account = await AddAccountAsync(database.Context, 100m);
+        var cache = new TestDistributedCache();
+        var service = new BankTransactionService(database.Context, cache: cache);
+        failureInterceptor.FailNextCommit = true;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.WithdrawAsync(account.Id,
+                new WithdrawalRequestDto { Amount = 25m }));
+
+        database.Context.ChangeTracker.Clear();
+        var savedAccount = await database.Context.BankAccounts.SingleAsync();
+        Assert.Equal(100m, savedAccount.Balance);
+        Assert.Empty(await database.Context.BankTransactions.ToListAsync());
+        Assert.Empty(cache.RemovedKeys);
+    }
+
+    [Fact]
+    public async Task TransferAsync_RollsBackWithoutInvalidatingCaches_WhenCommitFails()
+    {
+        var failureInterceptor = new FailingTransactionCommitInterceptor();
+        await using var database = await CreateDatabaseAsync(failureInterceptor);
+        var sender = await AddAccountAsync(database.Context, 100m);
+        var receiver = await AddAccountAsync(database.Context, 50m);
+        var cache = new TestDistributedCache();
+        var service = new BankTransactionService(database.Context, cache: cache);
+        failureInterceptor.FailNextCommit = true;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.TransferAsync(sender.Id, new TransferRequestDto
+            {
+                ReceiverAccountId = receiver.Id,
+                Amount = 25m
+            }));
+
+        database.Context.ChangeTracker.Clear();
+        var savedSender = await database.Context.BankAccounts
+            .SingleAsync(account => account.Id == sender.Id);
+        var savedReceiver = await database.Context.BankAccounts
+            .SingleAsync(account => account.Id == receiver.Id);
+        Assert.Equal(100m, savedSender.Balance);
+        Assert.Equal(50m, savedReceiver.Balance);
+        Assert.Empty(await database.Context.BankTransactions.ToListAsync());
+        Assert.Empty(cache.RemovedKeys);
+    }
+
+    [Fact]
+    public async Task DepositAsync_RedisRemovalFailureDoesNotFailCommittedOperation()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var account = await AddAccountAsync(database.Context, 100m);
+        var cache = new TestDistributedCache { ThrowOnRemove = true };
+        var service = new BankTransactionService(database.Context, cache: cache);
+
+        var result = await service.DepositAsync(account.Id,
+            new DepositRequestDto { Amount = 25m });
+
+        Assert.NotNull(result);
+        database.Context.ChangeTracker.Clear();
+        Assert.Equal(125m,
+            (await database.Context.BankAccounts.SingleAsync()).Balance);
+        Assert.Equal("Deposit",
+            (await database.Context.BankTransactions.SingleAsync()).TransactionType);
+    }
+
+    [Fact]
+    public async Task WithdrawalAsync_RedisRemovalFailureDoesNotFailCommittedOperation()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var account = await AddAccountAsync(database.Context, 100m);
+        var cache = new TestDistributedCache { ThrowOnRemove = true };
+        var service = new BankTransactionService(database.Context, cache: cache);
+
+        var result = await service.WithdrawAsync(account.Id,
+            new WithdrawalRequestDto { Amount = 25m });
+
+        Assert.NotNull(result);
+        database.Context.ChangeTracker.Clear();
+        Assert.Equal(75m,
+            (await database.Context.BankAccounts.SingleAsync()).Balance);
+        Assert.Equal("Withdrawal",
+            (await database.Context.BankTransactions.SingleAsync()).TransactionType);
+    }
+
+    [Fact]
+    public async Task TransferAsync_RedisRemovalFailureDoesNotFailCommittedOperation()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var sender = await AddAccountAsync(database.Context, 100m);
+        var receiver = await AddAccountAsync(database.Context, 50m);
+        var cache = new TestDistributedCache { ThrowOnRemove = true };
+        var service = new BankTransactionService(database.Context, cache: cache);
+
+        var result = await service.TransferAsync(sender.Id, new TransferRequestDto
+        {
+            ReceiverAccountId = receiver.Id,
+            Amount = 25m
+        });
+
+        Assert.Equal(2, result.Count);
+        database.Context.ChangeTracker.Clear();
+        Assert.Equal(75m, (await database.Context.BankAccounts
+            .SingleAsync(account => account.Id == sender.Id)).Balance);
+        Assert.Equal(75m, (await database.Context.BankAccounts
+            .SingleAsync(account => account.Id == receiver.Id)).Balance);
+        Assert.Equal(2, await database.Context.BankTransactions.CountAsync());
+    }
+
+    private static void AssertCacheInvalidationFollowsCommit(
+        List<string> events)
+    {
+        var commitIndex = events.IndexOf("database-commit");
+        var summaryRemovalIndex = events.IndexOf(
+            "cache-remove:admin-dashboard:summary");
+        var transactionsRemovalIndex = events.IndexOf(
+            "cache-remove:admin-dashboard:recent-transactions");
+
+        Assert.True(commitIndex >= 0, "Database commit was not observed.");
+        Assert.True(summaryRemovalIndex > commitIndex,
+            "Summary cache was invalidated before database commit.");
+        Assert.True(transactionsRemovalIndex > commitIndex,
+            "Recent-transactions cache was invalidated before database commit.");
+    }
+
+    private static async Task<TestDatabase> CreateDatabaseAsync(
+        params IInterceptor[] interceptors)
     {
         var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
         var options = new DbContextOptionsBuilder<ApplicationDbContext>()
             .UseSqlite(connection)
+            .AddInterceptors(interceptors)
             .Options;
         var context = new ApplicationDbContext(options);
         await context.Database.EnsureCreatedAsync();

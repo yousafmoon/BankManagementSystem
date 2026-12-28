@@ -2,6 +2,7 @@
 using BankManagementAPI.Data;
 using BankManagementAPI.DTOs.Auth;
 using BankManagementAPI.Identity;
+using BankManagementAPI.Logging;
 using BankManagementAPI.Services.Interfaces;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -9,6 +10,7 @@ using Microsoft.IdentityModel.Tokens;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BankManagementAPI.Services
 {
@@ -17,15 +19,18 @@ namespace BankManagementAPI.Services
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly ApplicationDbContext _context;
         private readonly IConfiguration _configuration;
+        private readonly ILogger<AuthService> _logger;
 
         public AuthService(
             UserManager<ApplicationUser> userManager,
             ApplicationDbContext context,
-            IConfiguration configuration)
+            IConfiguration configuration,
+            ILogger<AuthService>? logger = null)
         {
             _userManager = userManager;
             _context = context;
             _configuration = configuration;
+            _logger = logger ?? NullLogger<AuthService>.Instance;
         }
 
         public async Task<AuthResponseDto> RegisterAsync(RegisterDto dto)
@@ -34,14 +39,24 @@ namespace BankManagementAPI.Services
                 .FirstOrDefaultAsync(c => c.Id == dto.CustomerId);
 
             if (customer == null)
+            {
+                _logger.LogWarning(
+                    LoggingEventIds.RegistrationRejected,
+                    "Registration rejected because the customer record was not found");
                 throw new KeyNotFoundException("Customer not found.");
+            }
 
             var alreadyRegistered = await _userManager.Users
                 .AnyAsync(u => u.CustomerId == dto.CustomerId);
 
             if (alreadyRegistered)
+            {
+                _logger.LogWarning(
+                    LoggingEventIds.RegistrationRejected,
+                    "Registration rejected because the customer already has an account");
                 throw new InvalidOperationException(
                     "This customer already has a login account.");
+            }
 
             var user = new ApplicationUser
             {
@@ -56,6 +71,9 @@ namespace BankManagementAPI.Services
 
             if (!result.Succeeded)
             {
+                _logger.LogWarning(
+                    LoggingEventIds.RegistrationRejected,
+                    "Registration rejected by identity validation");
                 var errors = string.Join(
                     "; ", result.Errors.Select(e => e.Description));
 
@@ -67,13 +85,23 @@ namespace BankManagementAPI.Services
 
                         if (!roleResult.Succeeded)
                         {
+                _logger.LogError(
+                    LoggingEventIds.RegistrationRejected,
+                    "Registration failed while assigning the customer role");
                             var errors = string.Join(
                                 "; ", roleResult.Errors.Select(e => e.Description));
 
                             throw new InvalidOperationException(errors);
                         }
 
-            return await GenerateTokenAsync(user);
+            var response = await GenerateTokenAsync(user);
+
+            _logger.LogInformation(
+                LoggingEventIds.RegistrationSucceeded,
+                "Customer registration completed for CustomerId {CustomerId}",
+                dto.CustomerId);
+
+            return response;
         }
 
         public async Task<AuthResponseDto> LoginAsync(LoginDto dto)
@@ -81,24 +109,48 @@ namespace BankManagementAPI.Services
             var user = await _userManager.FindByEmailAsync(dto.Email);
 
             if (user == null)
+            {
+                _logger.LogWarning(
+                    LoggingEventIds.LoginRejected,
+                    "Login rejected because the credentials were invalid");
                 throw new UnauthorizedAccessException(
                     "Invalid email or password.");
+            }
 
             var passwordValid = await _userManager.CheckPasswordAsync(
                 user, dto.Password);
 
             if (!passwordValid)
+            {
+                _logger.LogWarning(
+                    LoggingEventIds.LoginRejected,
+                    "Login rejected because the credentials were invalid");
                 throw new UnauthorizedAccessException(
                     "Invalid email or password.");
+            }
 
             var roles = await _userManager.GetRolesAsync(user);
 
             if (!roles.Contains("Customer"))
             {
-                await _userManager.AddToRoleAsync(user, "Customer");
+                var roleResult = await _userManager.AddToRoleAsync(user, "Customer");
+
+                if (!roleResult.Succeeded)
+                {
+                    _logger.LogWarning(
+                        LoggingEventIds.LoginRejected,
+                        "Login completed but the customer role could not be assigned");
+                }
             }
 
-            return await GenerateTokenAsync(user);
+            var response = await GenerateTokenAsync(user);
+
+            _logger.LogInformation(
+                LoggingEventIds.LoginSucceeded,
+                "Customer login completed for CustomerId {CustomerId}",
+                user.CustomerId);
+
+            return response;
         }
 
         private async Task<AuthResponseDto> GenerateTokenAsync(

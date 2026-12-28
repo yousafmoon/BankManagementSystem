@@ -1,4 +1,5 @@
 using BankManagementAPI.Services.Interfaces;
+using BankManagementAPI.Logging;
 using Microsoft.Extensions.Options;
 using MimeKit;
 
@@ -65,6 +66,10 @@ namespace BankManagementAPI.Services
                     cancellationToken);
 
                 await client.SendAsync(message, cancellationToken);
+
+                _logger.LogInformation(
+                    LoggingEventIds.EmailOperationCompleted,
+                    "Email delivery completed");
             }
             catch (OperationCanceledException)
             {
@@ -72,10 +77,6 @@ namespace BankManagementAPI.Services
             }
             catch (Exception ex)
             {
-                _logger.LogError(
-                    "Email delivery failed while using the configured SMTP server. Error type: {ErrorType}",
-                    ex.GetType().Name);
-
                 throw new InvalidOperationException(
                     "The email could not be sent.",
                     ex);
@@ -91,6 +92,7 @@ namespace BankManagementAPI.Services
                     catch (Exception ex)
                     {
                         _logger.LogWarning(
+                            LoggingEventIds.EmailOperationFailed,
                             "The SMTP connection could not be closed cleanly. Error type: {ErrorType}",
                             ex.GetType().Name);
                     }

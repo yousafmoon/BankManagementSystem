@@ -14,6 +14,7 @@ function DashboardSidebar({ isOpen, onClose }: DashboardSidebarProps) {
           { label: "Dashboard", to: "/dashboard", marker: "D" },
           { label: "Customers", to: "/customers", marker: "C" },
           { label: "Transactions", to: "/admin-transactions", marker: "T" },
+          { label: "AI Assistant", to: "/ai-assistant", marker: "AI" },
         ]
       : role === "Customer"
         ? [
@@ -34,6 +35,7 @@ function DashboardSidebar({ isOpen, onClose }: DashboardSidebarProps) {
               marker: "H",
             },
             { label: "Beneficiaries", to: "/beneficiaries", marker: "B" },
+            { label: "AI Assistant", to: "/ai-assistant", marker: "AI" },
           ]
         : [];
 
@@ -65,7 +67,10 @@ function DashboardSidebar({ isOpen, onClose }: DashboardSidebarProps) {
           </div>
         </div>
 
-        <nav aria-label="Main navigation" className="flex-1 space-y-1 px-3 py-6">
+        <nav
+          aria-label="Main navigation"
+          className="flex-1 space-y-1 px-3 py-6"
+        >
           <p className="mb-3 px-3 text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">
             Workspace
           </p>
@@ -80,8 +85,7 @@ function DashboardSidebar({ isOpen, onClose }: DashboardSidebarProps) {
                 }`
               }
               end={
-                item.to === "/dashboard" ||
-                item.to === "/customer-dashboard"
+                item.to === "/dashboard" || item.to === "/customer-dashboard"
               }
               onClick={onClose}
               to={item.to}

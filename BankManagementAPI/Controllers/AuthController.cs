@@ -1,11 +1,13 @@
 ﻿using BankManagementAPI.DTOs.Auth;
 using BankManagementAPI.Services.Interfaces;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace BankManagementAPI.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
+    [EnableRateLimiting("Authentication")]
     public class AuthController : ControllerBase
     {
         private readonly IAuthService _authService;

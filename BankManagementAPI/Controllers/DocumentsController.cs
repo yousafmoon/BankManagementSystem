@@ -1,8 +1,10 @@
 
 using BankManagementAPI.DTOs.Documents;
+using BankManagementAPI.Logging;
 using BankManagementAPI.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BankManagementAPI.Controllers
 {
@@ -12,6 +14,7 @@ namespace BankManagementAPI.Controllers
     public class DocumentsController : ControllerBase
     {
         private readonly IDocumentStorageService _documentStorageService;
+        private readonly ILogger<DocumentsController> _logger;
 
         private const long MaxFileSize = 10 * 1024 * 1024; // 10 MB
 
@@ -24,9 +27,11 @@ namespace BankManagementAPI.Controllers
         };
 
         public DocumentsController(
-            IDocumentStorageService documentStorageService)
+            IDocumentStorageService documentStorageService,
+            ILogger<DocumentsController>? logger = null)
         {
             _documentStorageService = documentStorageService;
+            _logger = logger ?? NullLogger<DocumentsController>.Instance;
         }
 
         // GET CUSTOMER ID FROM JWT CLAIM
@@ -46,11 +51,17 @@ namespace BankManagementAPI.Controllers
         {
             if (!TryGetCustomerId(out int customerId))
             {
+                _logger.LogWarning(
+                    LoggingEventIds.AuthorizationDenied,
+                    "Document upload denied because the customer claim was unavailable");
                 return Forbid();
             }
 
             if (file == null || file.Length == 0)
             {
+                _logger.LogWarning(
+                    LoggingEventIds.DocumentOperationFailed,
+                    "Document upload rejected because no file content was provided");
                 return BadRequest(new
                 {
                     message = "Please select a file."
@@ -59,6 +70,9 @@ namespace BankManagementAPI.Controllers
 
             if (file.Length > MaxFileSize)
             {
+                _logger.LogWarning(
+                    LoggingEventIds.DocumentOperationFailed,
+                    "Document upload rejected because the file exceeded the size limit");
                 return BadRequest(new
                 {
                     message = "Maximum file size is 10 MB."
@@ -70,6 +84,9 @@ namespace BankManagementAPI.Controllers
 
             if (!AllowedExtensions.Contains(extension))
             {
+                _logger.LogWarning(
+                    LoggingEventIds.DocumentOperationFailed,
+                    "Document upload rejected because the file extension was not allowed");
                 return BadRequest(new
                 {
                     message = "Only PDF, JPG, JPEG and PNG files are allowed."

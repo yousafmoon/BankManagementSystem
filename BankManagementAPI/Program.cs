@@ -1,22 +1,66 @@
 
 using Azure.Storage.Blobs;
+using BankManagementAPI.Authorization;
 using BankManagementAPI.Data;
 using BankManagementAPI.Identity;
+using BankManagementAPI.Health;
+using BankManagementAPI.Logging;
+using BankManagementAPI.Middleware;
 using BankManagementAPI.Services;
 using BankManagementAPI.Services.Interfaces;
+using Hangfire;
+using Hangfire.SqlServer;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Policy;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
-using System.Text;
 using Microsoft.OpenApi;
+using System.Text;
+using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
+
+static string GetRateLimitPartitionKey(HttpContext context) =>
+    context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+var jwtKey = builder.Configuration["Jwt:Key"]
+    ?? throw new InvalidOperationException("JWT key is missing.");
 
 // Database configuration
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseSqlServer(
         builder.Configuration.GetConnectionString("DefaultConnection")));
+
+var hangfireConnectionString = builder.Configuration
+    .GetConnectionString("HangfireConnection");
+
+if (string.IsNullOrWhiteSpace(hangfireConnectionString))
+{
+    throw new InvalidOperationException(
+        "SQL Server connection string 'HangfireConnection' is missing.");
+}
+
+builder.Services.AddHangfire(configuration =>
+    configuration.UseSqlServerStorage(
+        hangfireConnectionString,
+        new SqlServerStorageOptions
+        {
+            PrepareSchemaIfNecessary = true
+        }));
+
+builder.Services.AddHangfireServer();
+
+builder.Services.AddStackExchangeRedisCache(options =>
+{
+    options.Configuration =
+        builder.Configuration.GetConnectionString("Redis") ?? "redis:6379";
+    options.InstanceName = "BankManagement:";
+});
 
 // Register application services
 builder.Services.AddScoped<ICustomerService, CustomerService>();
@@ -25,6 +69,9 @@ builder.Services.AddScoped<IBankTransactionService, BankTransactionService>();
 builder.Services.AddScoped<IAdminDashboardService, AdminDashboardService>();
 builder.Services.AddScoped<IBeneficiaryService, BeneficiaryService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddScoped<IAIService, AIService>();
+builder.Services.AddScoped<IAIConversationService, AIConversationService>();
+builder.Services.AddScoped<HangfireTestJob>();
 
 // Azure Blob Storage configuration
 builder.Services.AddSingleton(provider =>
@@ -79,16 +126,85 @@ builder.Services.AddAuthentication(options =>
         ValidAudience = builder.Configuration["Jwt:Audience"],
 
         IssuerSigningKey = new SymmetricSecurityKey(
-            Encoding.UTF8.GetBytes(
-                builder.Configuration["Jwt:Key"]!)),
+            Encoding.UTF8.GetBytes(jwtKey)),
 
         ClockSkew = TimeSpan.Zero
     };
+
+    options.Events = new JwtBearerEvents
+    {
+        OnAuthenticationFailed = context =>
+        {
+            var logger = context.HttpContext.RequestServices
+                .GetRequiredService<ILoggerFactory>()
+                .CreateLogger("BankManagementAPI.Authentication");
+
+            logger.LogWarning(
+                LoggingEventIds.TokenValidationFailed,
+                "JWT authentication or token validation failed for {Method}",
+                context.HttpContext.Request.Method);
+
+            return Task.CompletedTask;
+        }
+    };
+})
+.AddCookie(HangfireDashboardAuthentication.Scheme, options =>
+{
+    options.Cookie.Name = HangfireDashboardAuthentication.CookieName;
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+    options.Cookie.SameSite = SameSiteMode.Strict;
+    options.Cookie.Path = "/";
+    options.ExpireTimeSpan = HangfireDashboardAuthentication.SessionLifetime;
+    options.SlidingExpiration = false;
 });
 
 // Add controllers and OpenAPI
 builder.Services.AddControllers();
+builder.Services.AddProblemDetails();
+
+var authPermitLimit = builder.Configuration.GetValue("RateLimiting:Authentication:PermitLimit", 10);
+var authWindowSeconds = builder.Configuration.GetValue("RateLimiting:Authentication:WindowSeconds", 60);
+var aiPermitLimit = builder.Configuration.GetValue("RateLimiting:AI:PermitLimit", 20);
+var aiWindowSeconds = builder.Configuration.GetValue("RateLimiting:AI:WindowSeconds", 60);
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    options.AddPolicy("Authentication", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            GetRateLimitPartitionKey(context),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = authPermitLimit,
+                Window = TimeSpan.FromSeconds(authWindowSeconds),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+
+    options.AddPolicy("AI", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            GetRateLimitPartitionKey(context),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = aiPermitLimit,
+                Window = TimeSpan.FromSeconds(aiWindowSeconds),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+});
+
+builder.Services.AddHealthChecks()
+    .AddCheck<DatabaseHealthCheck>("database", tags: new[] { "ready" })
+    .AddCheck<RedisHealthCheck>("redis", tags: new[] { "ready" });
+
+builder.Services.AddSingleton<
+    IAuthorizationMiddlewareResultHandler,
+    LoggingAuthorizationMiddlewareResultHandler>();
+
 builder.Services.AddOpenApi();
+
 builder.Services.AddSwaggerGen(options =>
 {
     options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
@@ -113,7 +229,8 @@ builder.Services.AddCors(options =>
     {
         policy.WithOrigins("http://localhost:5173")
             .WithMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
-            .AllowAnyHeader();
+            .AllowAnyHeader()
+            .AllowCredentials();
     });
 });
 
@@ -130,7 +247,6 @@ using (var scope = app.Services.CreateScope())
     var userManager =
         services.GetRequiredService<UserManager<ApplicationUser>>();
 
-    // Create roles if they do not exist
     string[] roles = { "Admin", "Customer" };
 
     foreach (var role in roles)
@@ -148,7 +264,6 @@ using (var scope = app.Services.CreateScope())
         }
     }
 
-    // Read Admin credentials from application configuration
     var adminEmail = app.Configuration["Admin:Email"];
     var adminPassword = app.Configuration["Admin:Password"];
     var adminFullName = app.Configuration["Admin:FullName"];
@@ -160,10 +275,8 @@ using (var scope = app.Services.CreateScope())
             "Admin credentials are missing from User Secrets.");
     }
 
-    // Find existing Admin user
     var adminUser = await userManager.FindByEmailAsync(adminEmail);
 
-    // Create Admin user if it does not exist
     if (adminUser == null)
     {
         adminUser = new ApplicationUser
@@ -187,10 +300,8 @@ using (var scope = app.Services.CreateScope())
         }
     }
 
-    // Get existing roles assigned to Admin user
     var userRoles = await userManager.GetRolesAsync(adminUser);
 
-    // Assign Admin role if missing
     if (!userRoles.Contains("Admin"))
     {
         var roleResult =
@@ -203,7 +314,6 @@ using (var scope = app.Services.CreateScope())
         }
     }
 
-    // Remove Customer role from Admin account
     if (userRoles.Contains("Customer"))
     {
         var removeResult =
@@ -218,6 +328,8 @@ using (var scope = app.Services.CreateScope())
 }
 
 // Configure HTTP request pipeline
+app.UseMiddleware<GlobalExceptionHandlingMiddleware>();
+
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
@@ -233,9 +345,29 @@ if (!app.Environment.IsDevelopment())
 
 app.UseCors("FrontendPolicy");
 
+app.UseRateLimiter();
+
 app.UseAuthentication();
 
 app.UseAuthorization();
+
+app.UseHangfireDashboard("/hangfire", new DashboardOptions
+{
+    Authorization = new[]
+    {
+        new HangfireDashboardAuthorizationFilter()
+    }
+});
+
+app.MapHealthChecks("/health/live", new HealthCheckOptions
+{
+    Predicate = _ => false
+});
+
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready")
+});
 
 app.MapControllers();
 

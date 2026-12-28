@@ -22,7 +22,9 @@ namespace BankManagementAPI.Data
 
         public DbSet<Beneficiary> Beneficiaries { get; set; } = null!;
 
+        public DbSet<AIConversation> AIConversations { get; set; } = null!;
 
+        public DbSet<AIChatMessage> AIChatMessages { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -47,10 +49,27 @@ namespace BankManagementAPI.Data
                 .WithMany()
                 .HasForeignKey(b => b.BeneficiaryAccountId)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            // AI Conversation relationship
+            modelBuilder.Entity<AIConversation>()
+                .HasOne<Customer>()
+                .WithMany()
+                .HasForeignKey(c => c.CustomerId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<AIConversation>()
+                .HasMany(c => c.Messages)
+                .WithOne(m => m.Conversation)
+                .HasForeignKey(m => m.ConversationId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            // AI Conversation index
+            modelBuilder.Entity<AIConversation>()
+                .HasIndex(c => new { c.CustomerId, c.UpdatedAt });
+
+            // AI Chat Message index
+            modelBuilder.Entity<AIChatMessage>()
+                .HasIndex(m => new { m.ConversationId, m.CreatedAt });
         }
-
-
-
-
     }
 }

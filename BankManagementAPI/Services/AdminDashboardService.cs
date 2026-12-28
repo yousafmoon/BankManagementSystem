@@ -1,7 +1,10 @@
+using BankManagementAPI.Caching;
 using BankManagementAPI.Data;
 using BankManagementAPI.DTOs;
 using BankManagementAPI.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Logging;
 
 namespace BankManagementAPI.Services
 {
@@ -11,14 +14,31 @@ namespace BankManagementAPI.Services
         private const string WithdrawalTransactionType = "Withdrawal";
 
         private readonly ApplicationDbContext _context;
+        private readonly IDistributedCache? _cache;
+        private readonly ILogger<AdminDashboardService>? _logger;
 
-        public AdminDashboardService(ApplicationDbContext context)
+        public AdminDashboardService(
+            ApplicationDbContext context,
+            IDistributedCache? cache = null,
+            ILogger<AdminDashboardService>? logger = null)
         {
             _context = context;
+            _cache = cache;
+            _logger = logger;
         }
 
         public async Task<AdminDashboardSummaryDto> GetSummaryAsync()
         {
+            var cached = await AdminDashboardCache.TryGetAsync<AdminDashboardSummaryDto>(
+                _cache,
+                AdminDashboardCache.SummaryKey,
+                _logger);
+
+            if (cached != null)
+            {
+                return cached;
+            }
+
             var totalCustomers = await _context.Customers
                 .AsNoTracking()
                 .CountAsync();
@@ -39,19 +59,37 @@ namespace BankManagementAPI.Services
                     transaction.TransactionType == WithdrawalTransactionType)
                 .SumAsync(transaction => (decimal?)transaction.Amount) ?? 0m;
 
-            return new AdminDashboardSummaryDto
+            var summary = new AdminDashboardSummaryDto
             {
                 TotalCustomers = totalCustomers,
                 TotalBankAccounts = totalBankAccounts,
                 TotalDeposits = totalDeposits,
                 TotalWithdrawals = totalWithdrawals
             };
+
+            await AdminDashboardCache.TrySetAsync(
+                _cache,
+                AdminDashboardCache.SummaryKey,
+                summary,
+                _logger);
+
+            return summary;
         }
 
         public async Task<List<AdminRecentTransactionDto>>
             GetRecentTransactionsAsync()
         {
-            return await _context.BankTransactions
+            var cached = await AdminDashboardCache.TryGetAsync<List<AdminRecentTransactionDto>>(
+                _cache,
+                AdminDashboardCache.RecentTransactionsKey,
+                _logger);
+
+            if (cached != null)
+            {
+                return cached;
+            }
+
+            var transactions = await _context.BankTransactions
                 .AsNoTracking()
                 .OrderByDescending(transaction => transaction.CreatedAt)
                 .ThenByDescending(transaction => transaction.Id)
@@ -65,6 +103,14 @@ namespace BankManagementAPI.Services
                     TransactionDate = transaction.CreatedAt
                 })
                 .ToListAsync();
+
+            await AdminDashboardCache.TrySetAsync(
+                _cache,
+                AdminDashboardCache.RecentTransactionsKey,
+                transactions,
+                _logger);
+
+            return transactions;
         }
     }
 }

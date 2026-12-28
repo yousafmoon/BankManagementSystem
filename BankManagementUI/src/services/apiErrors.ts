@@ -49,6 +49,9 @@ export function getApiErrorMessage(
   if (status === 404) {
     return responseMessage ?? "The requested record could not be found.";
   }
+  if (status === 429) {
+    return "The service is receiving too many requests. Please wait a moment and try again.";
+  }
   if (status >= 500) {
     return "The service is temporarily unavailable. Please try again later.";
   }

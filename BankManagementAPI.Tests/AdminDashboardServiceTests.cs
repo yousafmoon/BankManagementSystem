@@ -1,7 +1,9 @@
+using BankManagementAPI.Caching;
 using BankManagementAPI.Data;
 using BankManagementAPI.Models;
 using BankManagementAPI.Services;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Distributed;
 
 namespace BankManagementAPI.Tests;
 
@@ -125,6 +127,93 @@ public class AdminDashboardServiceTests
         Assert.Equal(20m, result[0].Amount);
         Assert.Equal(30m, result[1].Amount);
         Assert.Equal(10m, result[2].Amount);
+    }
+
+    [Fact]
+    public async Task GetSummaryAsync_CachesResultForFiveMinutes()
+    {
+        await using var context = CreateContext();
+        context.Customers.Add(CreateCustomer("cached@example.com"));
+        await context.SaveChangesAsync();
+
+        var cache = new TestDistributedCache();
+        var service = new AdminDashboardService(context, cache);
+
+        var first = await service.GetSummaryAsync();
+        context.Customers.Add(CreateCustomer("new@example.com"));
+        await context.SaveChangesAsync();
+        var second = await service.GetSummaryAsync();
+
+        Assert.Equal(1, first.TotalCustomers);
+        Assert.Equal(1, second.TotalCustomers);
+        Assert.NotNull(cache.LastSetOptions);
+        Assert.Equal(TimeSpan.FromMinutes(5),
+            cache.LastSetOptions!.AbsoluteExpirationRelativeToNow);
+    }
+
+    [Fact]
+    public async Task GetSummaryAsync_CorruptedJsonFallsBackToSqlAndRemovesEntry()
+    {
+        await using var context = CreateContext();
+        context.Customers.Add(CreateCustomer("sql@example.com"));
+        await context.SaveChangesAsync();
+
+        var cache = new TestDistributedCache();
+        await cache.SetStringAsync(AdminDashboardCache.SummaryKey, "{not-json");
+        var service = new AdminDashboardService(context, cache);
+
+        var result = await service.GetSummaryAsync();
+
+        Assert.Equal(1, result.TotalCustomers);
+        Assert.Contains(AdminDashboardCache.SummaryKey, cache.RemovedKeys);
+    }
+
+    [Fact]
+    public async Task GetSummaryAsync_RedisReadFailureFallsBackToSql()
+    {
+        await using var context = CreateContext();
+        context.Customers.Add(CreateCustomer("fallback@example.com"));
+        await context.SaveChangesAsync();
+
+        var cache = new TestDistributedCache { ThrowOnGet = true };
+        var service = new AdminDashboardService(context, cache);
+
+        var result = await service.GetSummaryAsync();
+
+        Assert.Equal(1, result.TotalCustomers);
+    }
+
+    [Fact]
+    public async Task GetSummaryAsync_RedisWriteFailureDoesNotFailDashboard()
+    {
+        await using var context = CreateContext();
+        var cache = new TestDistributedCache { ThrowOnSet = true };
+        var service = new AdminDashboardService(context, cache);
+
+        var result = await service.GetSummaryAsync();
+
+        Assert.Equal(0, result.TotalCustomers);
+    }
+
+    [Fact]
+    public async Task GetRecentTransactionsAsync_CachesResult()
+    {
+        await using var context = CreateContext();
+        var account = CreateAccount("CACHE001", true);
+        context.BankAccounts.Add(account);
+        context.BankTransactions.Add(CreateTransaction(account, "Deposit", 10m));
+        await context.SaveChangesAsync();
+
+        var cache = new TestDistributedCache();
+        var service = new AdminDashboardService(context, cache);
+
+        var first = await service.GetRecentTransactionsAsync();
+        context.BankTransactions.Add(CreateTransaction(account, "Withdrawal", 20m));
+        await context.SaveChangesAsync();
+        var second = await service.GetRecentTransactionsAsync();
+
+        Assert.Single(first);
+        Assert.Single(second);
     }
 
     private static ApplicationDbContext CreateContext()

@@ -14,6 +14,7 @@ import AdminTransactionsPage from "./pages/transactions/AdminTransactionsPage";
 import BeneficiariesPage from "./pages/beneficiaries/BeneficiariesPage";
 import CustomersPage from "./pages/customers/CustomersPage";
 import MyProfilePage from "./pages/customers/MyProfilePage";
+import AIAssistantPage from "./pages/assistant/AIAssistantPage";
 import NotFoundPage from "./pages/NotFoundPage";
 import UnauthorizedPage from "./pages/UnauthorizedPage";
 import { getRoleHome } from "./utils/authRouting";
@@ -161,6 +162,7 @@ function App() {
                 </RequireRole>
               }
             />
+            <Route path="/ai-assistant" element={<AIAssistantPage />} />
             <Route
               path="/customers"
               element={
